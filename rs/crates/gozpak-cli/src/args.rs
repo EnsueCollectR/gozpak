@@ -40,9 +40,12 @@ pub enum Action {
     /// `keygen` — M2b: generate an ed25519 repo keypair (print the
     /// public key; the seed file goes on the packaging host only).
     KeyGen,
+    /// `alternatives` — list the choices dir, or swap a choice live
+    /// (`<pkg> <path>`, or `-` for `pkg path` lines on stdin).
+    Alternatives,
     /// A command the shell version has but M2 only stubs out.
     ///
-    /// remove, download, update, upgrade, alternatives.
+    /// remove, download, update, upgrade.
     Stub {
         /// Canonical (full) command name, e.g. "remove".
         name: &'static str,
@@ -156,7 +159,7 @@ fn resolve_action(raw: &str) -> Option<Action> {
         "download" => Action::Stub { name: "download" },
         "update" => Action::Stub { name: "update" },
         "upgrade" => Action::Stub { name: "upgrade" },
-        "alternatives" => Action::Stub { name: "alternatives" },
+        "alternatives" => Action::Alternatives,
         _ => return None,
     })
 }
@@ -205,8 +208,17 @@ mod tests {
     fn stub_commands_resolve_to_stub() {
         assert!(is_stub(&parse(&[v("r")]).action));
         assert!(is_stub(&parse(&[v("U")]).action));
-        assert!(is_stub(&parse(&[v("alternatives")]).action));
         assert!(is_stub(&parse(&[v("d")]).action));
+    }
+
+    #[test]
+    fn alternatives_alias_and_full() {
+        assert_eq!(parse(&[v("a")]).action, Some(Action::Alternatives));
+        let p = parse(&[v("alternatives"), v("busybox"), v("/usr/bin/ls")]);
+        assert_eq!(p.action, Some(Action::Alternatives));
+        assert_eq!(p.names, vec![v("busybox"), v("/usr/bin/ls")]);
+        // `-` (stdin bulk form) is a plain argument, not a flag.
+        assert_eq!(parse(&[v("a"), v("-")]).names, vec![v("-")]);
     }
 
     #[test]

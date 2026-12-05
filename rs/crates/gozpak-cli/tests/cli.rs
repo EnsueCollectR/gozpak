@@ -251,7 +251,7 @@ fn stub_commands_report_not_implemented() {
     // `b`/`build` left this list in M2a (it is implemented now); the M2b
     // repo/install commands left it next (covered by
     // `m2b_commands_without_repo_die_cleanly`). Only these remain stubs.
-    for action in ["r", "d", "u", "U", "a"] {
+    for action in ["r", "d", "u", "U"] {
         let o = gozpak(&[], &[action, "somepkg"]);
         assert_eq!(o.status.code(), Some(1), "action {action}");
         let err = out_str(&o.stderr);
@@ -284,6 +284,99 @@ fn m2b_commands_without_repo_die_cleanly() {
         err.contains("no repositories configured"),
         "S: stderr: {err}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// alternatives
+// ---------------------------------------------------------------------------
+
+/// A root where coreutils owns /usr/bin/ls and busybox holds its ls as a
+/// choice (what `install` leaves behind on a conflict).
+fn alt_root() -> PathBuf {
+    let root = scratch("alt");
+    let db = root.join("var/db/gozpak/installed");
+    let ch = root.join("var/db/gozpak/choices");
+    for (pkg, manifest) in [
+        ("coreutils", "usr/bin/cat\nusr/bin/ls\n"),
+        ("busybox", "usr/bin/vi\nvar/db/gozpak/choices/busybox>usr>bin>ls\n"),
+    ] {
+        std::fs::create_dir_all(db.join(pkg)).unwrap();
+        std::fs::write(db.join(pkg).join("version"), "1.0 1\n").unwrap();
+        std::fs::write(db.join(pkg).join("manifest"), manifest).unwrap();
+    }
+    std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+    std::fs::create_dir_all(&ch).unwrap();
+    std::fs::write(root.join("usr/bin/ls"), "gnu").unwrap();
+    std::fs::write(root.join("usr/bin/cat"), "gnu").unwrap();
+    std::fs::write(root.join("usr/bin/vi"), "bb").unwrap();
+    std::fs::write(ch.join("busybox>usr>bin>ls"), "bb").unwrap();
+    root
+}
+
+#[test]
+fn alternatives_lists_and_swaps() {
+    let root = alt_root();
+    let r = root.to_str().unwrap();
+    let o = gozpak(&[("GOZPAK_ROOT", r)], &["a"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(out_str(&o.stdout), "busybox /usr/bin/ls\n");
+
+    let o = gozpak(&[("GOZPAK_ROOT", r)], &["alternatives", "busybox", "/usr/bin/ls"]);
+    assert_eq!(o.status.code(), Some(0), "{}", out_str(&o.stderr));
+    assert!(out_str(&o.stderr).contains("from 'coreutils' to 'busybox'"));
+    assert_eq!(std::fs::read_to_string(root.join("usr/bin/ls")).unwrap(), "bb");
+    let o = gozpak(&[("GOZPAK_ROOT", r)], &["a"]);
+    assert_eq!(out_str(&o.stdout), "coreutils /usr/bin/ls\n");
+    let m = std::fs::read_to_string(root.join("var/db/gozpak/installed/coreutils/manifest")).unwrap();
+    assert_eq!(m, "usr/bin/cat\nvar/db/gozpak/choices/coreutils>usr>bin>ls\n");
+}
+
+#[test]
+fn alternatives_stdin_bulk_form() {
+    use std::io::Write;
+    let root = alt_root();
+    let home = scratch("home");
+    let mut c = Command::new(bin())
+        .env_clear()
+        .env("HOME", &home)
+        .env("GOZPAK_ROOT", &root)
+        .args(["a", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Swap to busybox and straight back: the last line wins.
+    c.stdin
+        .take()
+        .unwrap()
+        .write_all(b"busybox /usr/bin/ls\n\ncoreutils /usr/bin/ls\n")
+        .unwrap();
+    let o = c.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", out_str(&o.stderr));
+    assert_eq!(std::fs::read_to_string(root.join("usr/bin/ls")).unwrap(), "gnu");
+    let o = gozpak(&[("GOZPAK_ROOT", root.to_str().unwrap())], &["a"]);
+    assert_eq!(out_str(&o.stdout), "busybox /usr/bin/ls\n");
+}
+
+#[test]
+fn alternatives_errors() {
+    let root = alt_root();
+    let r = root.to_str().unwrap();
+    for (args, want) in [
+        (&["a", "nope", "/usr/bin/ls"][..], "'nope' not found"),
+        (&["a", "busybox", "/usr/bin/cat"][..], "doesn't exist"),
+        (&["a", "bad/name", "/usr/bin/ls"][..], "Invalid argument"),
+        (&["a", "busybox"][..], "doesn't exist"),
+    ] {
+        let o = gozpak(&[("GOZPAK_ROOT", r)], args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert!(out_str(&o.stderr).contains(want), "{args:?}: {}", out_str(&o.stderr));
+    }
+    // An empty system lists nothing.
+    let o = gozpak(&[("GOZPAK_ROOT", scratch("alt-empty").to_str().unwrap())], &["a"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty());
 }
 
 #[test]
