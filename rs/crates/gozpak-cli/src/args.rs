@@ -53,13 +53,6 @@ pub enum Action {
     Update,
     /// `upgrade` — install newer versions from the cached indices.
     Upgrade,
-    /// A command the shell version has but M2 only stubs out.
-    ///
-    /// update, upgrade.
-    Stub {
-        /// Canonical (full) command name, e.g. "remove".
-        name: &'static str,
-    },
 }
 
 /// Parsed invocation.

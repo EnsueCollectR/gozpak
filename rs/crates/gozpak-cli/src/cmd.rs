@@ -1,5 +1,5 @@
-//! M1 command implementations: version, list, search, checksum, usage,
-//! and the not-implemented stubs. M2a adds `build`/`repo-build`
+//! M1 command implementations: version, list, search, checksum, usage.
+//! M2a adds `build`/`repo-build`
 //! (stage + build + pack via `gozpak-build`). M2b adds the binary-repo
 //! side: `sync`/`list-remote`/`fetch`/`get`/`install` (verified
 //! index + `.gpkg` install) and the packaging-host tools
@@ -40,12 +40,6 @@ pub fn usage() {
     log_line("Global flags:", "");
     log_line("  -y, --yes  Skip all confirmation prompts", "");
     log_line("  -b         (repo-build only) build only, skip the pack step", "");
-    log_line("", "");
-    log_line(
-        "M2b note: sync/list-remote/fetch/get/install/index-build/sign/\
-         keygen are implemented; remove/download/update/upgrade/alternatives are stubs.",
-        "",
-    );
 }
 
 /// `l`/`list` — list installed packages (or specific ones) from the DB.
@@ -710,19 +704,6 @@ pub fn keygen(_ctx: &Ctx, names: &[String]) -> i32 {
     println!("public key: {pub_hex}");
     println!("seed file:  {out} (0600 — keep it on the packaging host only)");
     0
-}
-
-/// `pkg_order`-free stub for M2/M3 commands. Mirrors the shell log style
-/// and exits 1.
-pub fn stub(name: &str, names: &[String]) -> i32 {
-    if names.is_empty() {
-        log_line(name, &format!("'gozpak {name}' not implemented in M1"));
-    } else {
-        for n in names {
-            log_line(n, &format!("'gozpak {name}' not implemented in M1"));
-        }
-    }
-    1
 }
 
 /// Shell parity: when a non-`list` command gets zero package arguments,

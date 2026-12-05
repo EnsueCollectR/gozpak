@@ -1,4 +1,4 @@
-//! `gozpak-cli` (M1/M2): the `gozpak` binary and its command layer.
+//! `gozpak-cli` (M1–M3): the `gozpak` binary and its command layer.
 //!
 //! | command        | status                                             |
 //! |----------------|----------------------------------------------------|
@@ -11,8 +11,10 @@
 //! | `list-remote` (L) | M2b: packages in the cached (verified) index |
 //! | `fetch` (f) / `get` (g) / `install` (i) | M2b: verified download + install transaction (deps, tree-hash verify, `.pkgnew`, hooks, DB) |
 //! | `index-build` / `sign` / `keygen` | M2b: packaging-host tools |
-//! | `alternatives` (a) | list / swap file choices (conflicts recorded at install) |
-//! | remove/download/update/upgrade | stubbed (M3+) |
+//! | `alternatives` (a) | M3: list / swap file choices (conflicts recorded at install) |
+//! | `remove` (r)   | M3: dependents check, hooks, manifest files, DB record |
+//! | `download` (d) | M3: fetch + verify recipe sources into the cache   |
+//! | `update` (u) / `upgrade` (U) | M3: sync, then install newer versions; drop files the new version no longer ships |
 //! | unknown word   | extension fallback stub (`gozpak-<word>`)         |
 //!
 //! Environment honored: `GOZPAK_ROOT`, `GOZPAK_PATH`, `GOZPAK_REPOS`
@@ -112,7 +114,6 @@ fn dispatch(ctx: &Ctx, parsed: &args::Parsed) -> i32 {
         Some(args::Action::Download) => download::download(ctx, &parsed.names),
         Some(args::Action::Update) => upgrade::update(ctx, &parsed.names),
         Some(args::Action::Upgrade) => upgrade::upgrade(ctx, &parsed.names),
-        Some(args::Action::Stub { name }) => cmd::stub(name, &parsed.names),
         None => {
             if parsed.action_raw.is_empty() {
                 cmd::usage();

@@ -243,7 +243,7 @@ fn checksum_remote_only_source_without_cache_is_noop() {
 }
 
 // ---------------------------------------------------------------------------
-// stubs + extension fallback
+// missing repo + extension fallback
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -692,7 +692,8 @@ fn no_args_prints_usage() {
     let err = out_str(&o.stderr);
     assert!(err.contains("alternatives"), "stderr: {err}");
     assert!(err.contains("-y, --yes"), "stderr: {err}");
-    assert!(err.contains("M2b note"), "stderr: {err}");
+    assert!(err.contains("upgrade"), "stderr: {err}");
+    assert!(!err.contains("stub"), "stderr: {err}");
     assert_eq!(out_str(&o.stdout), "");
 }
 
