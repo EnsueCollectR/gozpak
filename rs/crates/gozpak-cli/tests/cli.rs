@@ -251,7 +251,7 @@ fn stub_commands_report_not_implemented() {
     // `b`/`build` left this list in M2a (it is implemented now); the M2b
     // repo/install commands left it next (covered by
     // `m2b_commands_without_repo_die_cleanly`). Only these remain stubs.
-    for action in ["r", "d", "u", "U", "a"] {
+    for action in ["r", "d", "a"] {
         let o = gozpak(&[], &[action, "somepkg"]);
         assert_eq!(o.status.code(), Some(1), "action {action}");
         let err = out_str(&o.stderr);

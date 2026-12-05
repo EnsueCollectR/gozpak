@@ -40,6 +40,10 @@ pub enum Action {
     /// `keygen` — M2b: generate an ed25519 repo keypair (print the
     /// public key; the seed file goes on the packaging host only).
     KeyGen,
+    /// `update` — `sync` every configured repo, then `upgrade`.
+    Update,
+    /// `upgrade` — install newer versions from the cached indices.
+    Upgrade,
     /// A command the shell version has but M2 only stubs out.
     ///
     /// remove, download, update, upgrade, alternatives.
@@ -154,8 +158,8 @@ fn resolve_action(raw: &str) -> Option<Action> {
         "keygen" => Action::KeyGen,
         "remove" => Action::Stub { name: "remove" },
         "download" => Action::Stub { name: "download" },
-        "update" => Action::Stub { name: "update" },
-        "upgrade" => Action::Stub { name: "upgrade" },
+        "update" => Action::Update,
+        "upgrade" => Action::Upgrade,
         "alternatives" => Action::Stub { name: "alternatives" },
         _ => return None,
     })
@@ -204,9 +208,16 @@ mod tests {
     #[test]
     fn stub_commands_resolve_to_stub() {
         assert!(is_stub(&parse(&[v("r")]).action));
-        assert!(is_stub(&parse(&[v("U")]).action));
         assert!(is_stub(&parse(&[v("alternatives")]).action));
         assert!(is_stub(&parse(&[v("d")]).action));
+    }
+
+    #[test]
+    fn update_and_upgrade_resolve_to_actions() {
+        assert_eq!(parse(&[v("u")]).action, Some(Action::Update));
+        assert_eq!(parse(&[v("update")]).action, Some(Action::Update));
+        assert_eq!(parse(&[v("U")]).action, Some(Action::Upgrade));
+        assert_eq!(parse(&[v("upgrade")]).action, Some(Action::Upgrade));
     }
 
     #[test]
