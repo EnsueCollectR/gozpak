@@ -40,9 +40,12 @@ pub enum Action {
     /// `keygen` — M2b: generate an ed25519 repo keypair (print the
     /// public key; the seed file goes on the packaging host only).
     KeyGen,
+    /// `remove` — M3: remove installed packages (dependents check,
+    /// `pre-remove` hook, manifest files, DB record, post-hooks).
+    Remove,
     /// A command the shell version has but M2 only stubs out.
     ///
-    /// remove, download, update, upgrade, alternatives.
+    /// download, update, upgrade, alternatives.
     Stub {
         /// Canonical (full) command name, e.g. "remove".
         name: &'static str,
@@ -152,7 +155,7 @@ fn resolve_action(raw: &str) -> Option<Action> {
         "index-build" => Action::IndexBuild,
         "sign" => Action::Sign,
         "keygen" => Action::KeyGen,
-        "remove" => Action::Stub { name: "remove" },
+        "remove" => Action::Remove,
         "download" => Action::Stub { name: "download" },
         "update" => Action::Stub { name: "update" },
         "upgrade" => Action::Stub { name: "upgrade" },
@@ -203,7 +206,9 @@ mod tests {
 
     #[test]
     fn stub_commands_resolve_to_stub() {
-        assert!(is_stub(&parse(&[v("r")]).action));
+        assert!(!is_stub(&parse(&[v("r")]).action));
+        assert_eq!(parse(&[v("r")]).action, Some(Action::Remove));
+        assert_eq!(parse(&[v("remove")]).action, Some(Action::Remove));
         assert!(is_stub(&parse(&[v("U")]).action));
         assert!(is_stub(&parse(&[v("alternatives")]).action));
         assert!(is_stub(&parse(&[v("d")]).action));

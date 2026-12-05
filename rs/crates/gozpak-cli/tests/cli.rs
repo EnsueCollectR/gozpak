@@ -251,7 +251,7 @@ fn stub_commands_report_not_implemented() {
     // `b`/`build` left this list in M2a (it is implemented now); the M2b
     // repo/install commands left it next (covered by
     // `m2b_commands_without_repo_die_cleanly`). Only these remain stubs.
-    for action in ["r", "d", "u", "U", "a"] {
+    for action in ["d", "u", "U", "a"] {
         let o = gozpak(&[], &[action, "somepkg"]);
         assert_eq!(o.status.code(), Some(1), "action {action}");
         let err = out_str(&o.stderr);
@@ -415,4 +415,129 @@ fn no_args_prints_usage() {
     assert!(err.contains("-y, --yes"), "stderr: {err}");
     assert!(err.contains("M2b note"), "stderr: {err}");
     assert_eq!(out_str(&o.stdout), "");
+}
+
+// ---------------------------------------------------------------------------
+// remove (M3)
+// ---------------------------------------------------------------------------
+
+/// Build the `hello-raw` fixture, index the bin cache as a local repo
+/// and plant it as an already-synced repo (the cache is the trusted,
+/// post-verification copy), then `install` it into a fresh GOZPAK_ROOT.
+/// Returns (root, cache, tmpdir).
+fn installed_hello_raw() -> (PathBuf, PathBuf, PathBuf) {
+    let (o, cache, tmpdir) = m2a(&[], &["repo-build", "hello-raw"]);
+    assert_eq!(o.status.code(), Some(0), "build: {}", out_str(&o.stderr));
+    let bin = cache.join("gozpak/bin");
+    let o = gozpak(&[], &["index-build", bin.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "index-build: {}", out_str(&o.stderr));
+    let repo = cache.join("gozpak/repos/local");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::copy(bin.join("index.json"), repo.join("index.json")).unwrap();
+    std::fs::write(repo.join("base"), bin.to_str().unwrap()).unwrap();
+
+    let root = scratch("rm-root");
+    let o = gozpak(&env_for(&root, &cache, &tmpdir), &["install", "hello-raw"]);
+    assert_eq!(o.status.code(), Some(0), "install: {}", out_str(&o.stderr));
+    (root, cache, tmpdir)
+}
+
+fn env_for<'a>(root: &'a Path, cache: &'a Path, tmpdir: &'a Path) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("GOZPAK_ROOT", root.to_str().unwrap()),
+        ("XDG_CACHE_HOME", cache.to_str().unwrap()),
+        ("GOZPAK_TMPDIR", tmpdir.to_str().unwrap()),
+    ]
+}
+
+#[test]
+fn remove_installed_package_cleans_root_and_db() {
+    let (root, cache, tmpdir) = installed_hello_raw();
+    let db = root.join("var/db/gozpak/installed/hello-raw");
+    assert!(root.join("bin/hello-raw").is_file());
+    assert!(root.join("share/hello-raw/README.txt").is_file());
+    // Install recorded what removal needs.
+    let sums = std::fs::read_to_string(db.join("etcsums")).unwrap();
+    assert!(sums.contains("  etc/hello-raw.conf"), "etcsums: {sums}");
+    assert!(db.join("depends").is_file());
+
+    let o = gozpak(&env_for(&root, &cache, &tmpdir), &["r", "hello-raw"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    let err = out_str(&o.stderr);
+    assert!(err.contains("Removed successfully"), "stderr: {err}");
+    assert!(!root.join("bin/hello-raw").exists());
+    assert!(!root.join("etc/hello-raw.conf").exists(), "unmodified config removed");
+    assert!(!root.join("share/hello-raw").exists(), "emptied dir pruned");
+    assert!(!db.exists(), "DB entry gone");
+
+    let o = gozpak(&env_for(&root, &cache, &tmpdir), &["l", "hello-raw"]);
+    assert_eq!(o.status.code(), Some(1), "no longer listed");
+}
+
+#[test]
+fn remove_keeps_modified_config() {
+    let (root, cache, tmpdir) = installed_hello_raw();
+    std::fs::write(root.join("etc/hello-raw.conf"), "user edit\n").unwrap();
+    let o = gozpak(&env_for(&root, &cache, &tmpdir), &["remove", "hello-raw"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    let err = out_str(&o.stderr);
+    assert!(err.contains("Skipping /etc/hello-raw.conf (modified)"), "stderr: {err}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("etc/hello-raw.conf")).unwrap(),
+        "user edit\n"
+    );
+    assert!(!root.join("bin/hello-raw").exists());
+}
+
+#[test]
+fn remove_refuses_with_dependents_unless_forced() {
+    let (root, cache, tmpdir) = installed_hello_raw();
+    // A second installed package that depends on hello-raw.
+    let user = root.join("var/db/gozpak/installed/hello-user");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("version"), "1.0 1\n").unwrap();
+    std::fs::write(user.join("manifest"), "").unwrap();
+    std::fs::write(user.join("depends"), "hello-raw\n").unwrap();
+
+    let env = env_for(&root, &cache, &tmpdir);
+    let o = gozpak(&env, &["r", "hello-raw"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = out_str(&o.stderr);
+    assert!(err.contains("Not removable, has dependents (hello-user)"), "stderr: {err}");
+    assert!(root.join("bin/hello-raw").is_file(), "nothing touched");
+
+    // Removing both at once works (dependents go first), in any order.
+    let o = gozpak(&env, &["r", "hello-raw", "hello-user"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    let err = out_str(&o.stderr);
+    let (a, b) = (err.find("hello-user Removing").unwrap(), err.find("hello-raw Removing").unwrap());
+    assert!(a < b, "dependent removed first: {err}");
+    assert!(!root.join("bin/hello-raw").exists());
+}
+
+#[test]
+fn remove_force_ignores_dependents() {
+    let (root, cache, tmpdir) = installed_hello_raw();
+    let user = root.join("var/db/gozpak/installed/hello-user");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("version"), "1.0 1\n").unwrap();
+    std::fs::write(user.join("depends"), "hello-raw\n").unwrap();
+    let mut env = env_for(&root, &cache, &tmpdir);
+    env.push(("GOZPAK_FORCE", "1"));
+    let o = gozpak(&env, &["r", "hello-raw"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    assert!(!root.join("bin/hello-raw").exists());
+    assert!(user.is_dir(), "the dependent stays installed");
+}
+
+#[test]
+fn remove_not_installed_or_invalid_name_is_error() {
+    let root = scratch("rm-empty");
+    let env = [("GOZPAK_ROOT", root.to_str().unwrap())];
+    let o = gozpak(&env, &["r", "nope"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(out_str(&o.stderr).contains("'nope' not installed"));
+    let o = gozpak(&env, &["r", "../etc"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(out_str(&o.stderr).contains("Invalid argument"));
 }

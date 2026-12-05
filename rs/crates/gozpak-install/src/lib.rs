@@ -32,6 +32,8 @@ use gozpak_core::{InstalledDb, VersionRel};
 use gozpak_recipe::glob::glob_match;
 use gozpak_repo::BinaryEntry;
 
+pub mod remove;
+
 /// One install-side error.
 #[derive(Debug)]
 pub enum InstallError {
@@ -535,8 +537,8 @@ pub fn record_install(
     Ok(dir)
 }
 
-/// Remove one package's DB record (`gozpak remove` is M3; this is the
-/// primitive it will call).
+/// Remove one package's DB record (the last step of `gozpak remove`,
+/// see [`remove`]).
 pub fn forget_install(db: &InstalledDb, name: &str) -> Result<(), InstallError> {
     let dir = db.pkg_dir(name);
     if dir.is_dir() {

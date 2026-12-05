@@ -638,6 +638,8 @@ pub fn install(ctx: &Ctx, names: &[String]) -> i32 {
         let p = &s.manifest.package;
         record_install(db, &p.name, &p.version, &p.release, &s.manifest.manifest.files)
             .unwrap_or_else(|e| die(&p.name, &format!("db record: {e}")));
+        gozpak_install::remove::record_remove_meta(db, s)
+            .unwrap_or_else(|e| die(&p.name, &format!("db record: {e}")));
         log_line(&p.name, &format!("installed {}-{}", p.version, p.release));
     }
     0
