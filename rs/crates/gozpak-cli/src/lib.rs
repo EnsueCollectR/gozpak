@@ -20,6 +20,7 @@
 
 pub mod args;
 pub mod cmd;
+pub mod download;
 pub mod ext;
 pub mod log;
 
@@ -102,6 +103,7 @@ fn dispatch(ctx: &Ctx, parsed: &args::Parsed) -> i32 {
         Some(args::Action::IndexBuild) => cmd::index_build(ctx, &parsed.names),
         Some(args::Action::Sign) => cmd::sign(ctx, &parsed.names),
         Some(args::Action::KeyGen) => cmd::keygen(ctx, &parsed.names),
+        Some(args::Action::Download) => download::download(ctx, &parsed.names),
         Some(args::Action::Stub { name }) => cmd::stub(name, &parsed.names),
         None => {
             if parsed.action_raw.is_empty() {

@@ -40,6 +40,9 @@ pub enum Action {
     /// `keygen` — M2b: generate an ed25519 repo keypair (print the
     /// public key; the seed file goes on the packaging host only).
     KeyGen,
+    /// `download` — fetch + verify a recipe's sources into the source
+    /// cache without building (shell `gozpak d`).
+    Download,
     /// A command the shell version has but M2 only stubs out.
     ///
     /// remove, download, update, upgrade, alternatives.
@@ -153,7 +156,7 @@ fn resolve_action(raw: &str) -> Option<Action> {
         "sign" => Action::Sign,
         "keygen" => Action::KeyGen,
         "remove" => Action::Stub { name: "remove" },
-        "download" => Action::Stub { name: "download" },
+        "download" => Action::Download,
         "update" => Action::Stub { name: "update" },
         "upgrade" => Action::Stub { name: "upgrade" },
         "alternatives" => Action::Stub { name: "alternatives" },
@@ -206,7 +209,14 @@ mod tests {
         assert!(is_stub(&parse(&[v("r")]).action));
         assert!(is_stub(&parse(&[v("U")]).action));
         assert!(is_stub(&parse(&[v("alternatives")]).action));
-        assert!(is_stub(&parse(&[v("d")]).action));
+    }
+
+    #[test]
+    fn download_resolves_to_action() {
+        assert_eq!(parse(&[v("d")]).action, Some(Action::Download));
+        let p = parse(&[v("download"), v("zlib")]);
+        assert_eq!(p.action, Some(Action::Download));
+        assert_eq!(p.names, vec![v("zlib")]);
     }
 
     #[test]
