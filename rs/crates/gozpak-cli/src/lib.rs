@@ -11,13 +11,15 @@
 //! | `list-remote` (L) | M2b: packages in the cached (verified) index |
 //! | `fetch` (f) / `get` (g) / `install` (i) | M2b: verified download + install transaction (deps, tree-hash verify, `.pkgnew`, hooks, DB) |
 //! | `index-build` / `sign` / `keygen` | M2b: packaging-host tools |
-//! | remove/download/update/upgrade/alternatives | stubbed (M3+) |
+//! | `alternatives` (a) | list / swap file choices (conflicts recorded at install) |
+//! | remove/download/update/upgrade | stubbed (M3+) |
 //! | unknown word   | extension fallback stub (`gozpak-<word>`)         |
 //!
 //! Environment honored: `GOZPAK_ROOT`, `GOZPAK_PATH`, `GOZPAK_REPOS`
 //! (repo URL config is parsed by `gozpak-repo`; M1 commands don't use
 //! it yet — that lands with `sync`/`get` in M2).
 
+pub mod alternatives;
 pub mod args;
 pub mod cmd;
 pub mod ext;
@@ -104,6 +106,7 @@ fn dispatch(ctx: &Ctx, parsed: &args::Parsed) -> i32 {
         Some(args::Action::Sign) => cmd::sign(ctx, &parsed.names),
         Some(args::Action::KeyGen) => cmd::keygen(ctx, &parsed.names),
         Some(args::Action::Remove) => remove::remove(ctx, &parsed.names),
+        Some(args::Action::Alternatives) => alternatives::run(ctx, &parsed.names),
         Some(args::Action::Stub { name }) => cmd::stub(name, &parsed.names),
         None => {
             if parsed.action_raw.is_empty() {

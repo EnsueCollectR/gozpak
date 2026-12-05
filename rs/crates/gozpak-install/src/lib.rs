@@ -22,6 +22,11 @@
 //!    (the same hook+match declared by two packages runs once).
 //! 6. [`record_install`] — update the installed DB
 //!    (`<db>/<pkg>/version` + `manifest`).
+//!
+//! File conflicts with other installed packages become *alternatives*
+//! (see [`alternatives`]) before step 4.
+
+pub mod alternatives;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

@@ -603,6 +603,9 @@ pub fn install(ctx: &Ctx, names: &[String]) -> i32 {
         staged.push(s);
     }
 
+    // 3b: files another package owns become alternatives (choices).
+    crate::alternatives::convert_staged(ctx, &mut staged);
+
     // 4: install the trees.
     let mut pkgnew_all = Vec::new();
     for s in &staged {
