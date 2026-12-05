@@ -729,7 +729,7 @@ pub fn stub(name: &str, names: &[String]) -> i32 {
 /// use the basename of the current directory as the package name and add
 /// its parent to the search path (this is how `gozpak c` works from
 /// inside a recipe directory).
-fn pwd_fallback(names: &[String]) -> (Vec<String>, Option<PathBuf>) {
+pub(crate) fn pwd_fallback(names: &[String]) -> (Vec<String>, Option<PathBuf>) {
     if !names.is_empty() {
         return (names.to_vec(), None);
     }

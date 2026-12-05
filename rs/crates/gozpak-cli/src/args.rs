@@ -46,9 +46,12 @@ pub enum Action {
     /// `alternatives` — list the choices dir, or swap a choice live
     /// (`<pkg> <path>`, or `-` for `pkg path` lines on stdin).
     Alternatives,
+    /// `download` — fetch + verify a recipe's sources into the source
+    /// cache without building (shell `gozpak d`).
+    Download,
     /// A command the shell version has but M2 only stubs out.
     ///
-    /// download, update, upgrade.
+    /// update, upgrade.
     Stub {
         /// Canonical (full) command name, e.g. "remove".
         name: &'static str,
@@ -159,7 +162,7 @@ fn resolve_action(raw: &str) -> Option<Action> {
         "sign" => Action::Sign,
         "keygen" => Action::KeyGen,
         "remove" => Action::Remove,
-        "download" => Action::Stub { name: "download" },
+        "download" => Action::Download,
         "update" => Action::Stub { name: "update" },
         "upgrade" => Action::Stub { name: "upgrade" },
         "alternatives" => Action::Alternatives,
@@ -213,7 +216,14 @@ mod tests {
         assert_eq!(parse(&[v("r")]).action, Some(Action::Remove));
         assert_eq!(parse(&[v("remove")]).action, Some(Action::Remove));
         assert!(is_stub(&parse(&[v("U")]).action));
-        assert!(is_stub(&parse(&[v("d")]).action));
+    }
+
+    #[test]
+    fn download_resolves_to_action() {
+        assert_eq!(parse(&[v("d")]).action, Some(Action::Download));
+        let p = parse(&[v("download"), v("zlib")]);
+        assert_eq!(p.action, Some(Action::Download));
+        assert_eq!(p.names, vec![v("zlib")]);
     }
 
     #[test]

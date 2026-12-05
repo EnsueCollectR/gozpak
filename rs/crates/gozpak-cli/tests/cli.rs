@@ -251,7 +251,8 @@ fn stub_commands_report_not_implemented() {
     // `b`/`build` left this list in M2a (it is implemented now); the M2b
     // repo/install commands left it next (covered by
     // `m2b_commands_without_repo_die_cleanly`). Only these remain stubs.
-    for action in ["d", "u", "U"] {
+    // `d`/`download` is implemented (see the `download_*` tests).
+    for action in ["u", "U"] {
         let o = gozpak(&[], &[action, "somepkg"]);
         assert_eq!(o.status.code(), Some(1), "action {action}");
         let err = out_str(&o.stderr);
@@ -493,6 +494,208 @@ fn repo_build_unknown_package_is_error() {
     let err = out_str(&o.stderr);
     assert!(err.contains("ERROR"), "stderr: {err}");
     assert!(err.contains("not found"), "stderr: {err}");
+}
+
+// ---------------------------------------------------------------------------
+// download (d): fetch + verify sources into the cache, no build
+// ---------------------------------------------------------------------------
+
+/// A scratch "upstream" (origin dir with the hello-raw tarball, served
+/// via file://), a recipe tree and a cache. Returns (pkgs, cache, origin
+/// tarball, its sha256).
+fn dl_setup(name: &str) -> (PathBuf, PathBuf, PathBuf, String) {
+    let t = scratch(name);
+    let origin = t.join("origin");
+    std::fs::create_dir_all(&origin).unwrap();
+    let tb = origin.join("hello-raw-src.tar.gz");
+    std::fs::copy(m2a_fixtures().join("hello-raw/hello-raw-src.tar.gz"), &tb).unwrap();
+    let sum = gozpak_core::sha256::hash_file(&tb).unwrap();
+    (t.join("pkgs"), t.join("cache"), tb, sum)
+}
+
+/// A TOML recipe `<pkgs>/<name>` whose only source is `url` (+ sha256),
+/// with the hello-raw build steps so it can also be built afterwards.
+fn dl_toml_recipe(pkgs: &Path, name: &str, url: &str, sum: &str) {
+    let dir = pkgs.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("recipe.toml"),
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nrelease = 1\n\n\
+             [source]\nurls = [ {{ url = \"{url}\", sha256 = \"{sum}\" }} ]\n\n\
+             [build]\nsystem = \"raw\"\nsteps = [ \"mkdir -p \\\"$DESTDIR/share\\\"\", \
+             \"cp README.txt \\\"$DESTDIR/share/README.txt\\\"\" ]\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn dl(pkgs: &Path, cache: &Path, args: &[&str]) -> std::process::Output {
+    let tmpdir = cache.with_file_name("proc");
+    gozpak(
+        &[
+            ("GOZPAK_PATH", pkgs.to_str().unwrap()),
+            ("XDG_CACHE_HOME", cache.to_str().unwrap()),
+            ("GOZPAK_TMPDIR", tmpdir.to_str().unwrap()),
+            ("PATH", &std::env::var("PATH").unwrap_or_default()),
+        ],
+        args,
+    )
+}
+
+#[test]
+fn download_fetches_verifies_and_reuses_cache() {
+    let (pkgs, cache, tb, sum) = dl_setup("dl-toml");
+    let url = format!("file://{}", tb.display());
+    dl_toml_recipe(&pkgs, "dl-hello", &url, &sum);
+
+    let o = dl(&pkgs, &cache, &["d", "dl-hello"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    let cached = cache.join("gozpak/sources/dl-hello/hello-raw-src.tar.gz");
+    assert!(cached.is_file(), "missing {cached:?}");
+    assert_eq!(out_str(&o.stdout), format!("{sum}  {}\n", cached.display()));
+    assert!(out_str(&o.stderr).contains("downloaded"), "stderr: {}", out_str(&o.stderr));
+
+    // Second run: the verified copy is reused (no fetch even with the
+    // upstream gone).
+    std::fs::remove_file(&tb).unwrap();
+    let o = dl(&pkgs, &cache, &["download", "dl-hello"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    assert!(out_str(&o.stderr).contains("cached"), "stderr: {}", out_str(&o.stderr));
+
+    // ...and the build stage finds it in the same place (offline build).
+    let o = dl(&pkgs, &cache, &["b", "dl-hello"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    assert!(cache.join("gozpak/bin/dl-hello-1.0.0-1.gpkg").is_file());
+}
+
+#[test]
+fn download_sha256_mismatch_fails_and_drops_file() {
+    let (pkgs, cache, tb, _) = dl_setup("dl-bad");
+    let url = format!("file://{}", tb.display());
+    dl_toml_recipe(&pkgs, "dl-bad", &url, &"0".repeat(64));
+
+    let o = dl(&pkgs, &cache, &["d", "dl-bad"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = out_str(&o.stderr);
+    assert!(err.contains("sha256 mismatch"), "stderr: {err}");
+    assert!(!cache.join("gozpak/sources/dl-bad/hello-raw-src.tar.gz").exists());
+    assert_eq!(out_str(&o.stdout), "");
+}
+
+#[test]
+fn download_failed_fetch_is_error() {
+    let (pkgs, cache, tb, sum) = dl_setup("dl-404");
+    let url = format!("file://{}.missing", tb.display());
+    dl_toml_recipe(&pkgs, "dl-404", &url, &sum);
+    let o = dl(&pkgs, &cache, &["d", "dl-404"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(out_str(&o.stderr).contains("ERROR"), "stderr: {}", out_str(&o.stderr));
+}
+
+#[test]
+fn download_legacy_skip_checksum_downloads_unverified() {
+    let (pkgs, cache, tb, _) = dl_setup("dl-legacy");
+    let dir = pkgs.join("dl-legacy");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("version"), "1.0.0 1\n").unwrap();
+    // VERSION marker substituted, second column = cache subdir (shell).
+    let url = format!("file://{}", tb.display()).replace("hello-raw-src", "hello-raw-VERSION");
+    std::fs::rename(&tb, tb.with_file_name("hello-raw-1.0.0.tar.gz")).unwrap();
+    std::fs::write(dir.join("sources"), format!("{url} sub\n")).unwrap();
+    std::fs::write(dir.join("checksums"), "SKIP\n").unwrap();
+
+    let o = dl(&pkgs, &cache, &["d", "dl-legacy"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    assert!(cache.join("gozpak/sources/dl-legacy/sub/hello-raw-1.0.0.tar.gz").is_file());
+    let err = out_str(&o.stderr);
+    assert!(err.contains("not verified"), "stderr: {err}");
+    assert_eq!(out_str(&o.stdout), "", "nothing verified, nothing on stdout");
+}
+
+#[test]
+fn download_legacy_checksum_mismatch_fails() {
+    let (pkgs, cache, tb, _) = dl_setup("dl-legacy-bad");
+    let dir = pkgs.join("dl-legacy-bad");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("version"), "1.0.0 1\n").unwrap();
+    std::fs::write(dir.join("sources"), format!("file://{}\n", tb.display())).unwrap();
+    std::fs::write(dir.join("checksums"), format!("{}\n", "1".repeat(64))).unwrap();
+    let o = dl(&pkgs, &cache, &["d", "dl-legacy-bad"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(out_str(&o.stderr).contains("sha256 mismatch"), "stderr: {}", out_str(&o.stderr));
+}
+
+#[test]
+fn download_legacy_local_source_only_checks_presence() {
+    let pkgs = fixtures().join("pkgs");
+    let cache = scratch("dl-local").join("cache");
+    let o = dl(&pkgs, &cache, &["d", "local-hello"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    let err = out_str(&o.stderr);
+    assert!(err.contains("local src/hello.txt"), "stderr: {err}");
+    assert!(!cache.join("gozpak/sources").exists(), "nothing to download");
+}
+
+#[test]
+fn download_git_source_fills_git_cache() {
+    let t = scratch("dl-git");
+    let upstream = t.join("upstream/proj");
+    std::fs::create_dir_all(&upstream).unwrap();
+    std::fs::write(upstream.join("README.txt"), "hi\n").unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let ok = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&upstream, &["init", "-q"]);
+    git(&upstream, &["add", "."]);
+    git(&upstream, &["commit", "-qm", "one"]);
+    git(&upstream, &["tag", "v1.0"]);
+    // Move the default branch past the tag so the pin is not HEAD.
+    std::fs::write(upstream.join("README.txt"), "later\n").unwrap();
+    git(&upstream, &["commit", "-qam", "two"]);
+
+    let pkgs = t.join("pkgs");
+    let dir = pkgs.join("dl-git");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("recipe.toml"),
+        format!(
+            "[package]\nname = \"dl-git\"\nversion = \"1.0\"\nrelease = 1\n\n\
+             [source]\ngit = \"git+file://{}#v1.0\"\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+
+    let cache = t.join("cache");
+    let o = dl(&pkgs, &cache, &["d", "dl-git"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    let clone = cache.join("gozpak/sources/dl-git/proj");
+    assert_eq!(std::fs::read_to_string(clone.join("README.txt")).unwrap(), "hi\n");
+
+    // Second run: pin already in the cache clone -> no fetch.
+    std::fs::remove_dir_all(t.join("upstream")).unwrap();
+    let o = dl(&pkgs, &cache, &["d", "dl-git"]);
+    assert_eq!(o.status.code(), Some(0), "stderr: {}", out_str(&o.stderr));
+    assert!(out_str(&o.stderr).contains("cached"), "stderr: {}", out_str(&o.stderr));
+}
+
+#[test]
+fn download_unknown_package_points_at_fetch() {
+    let pkgs = fixtures().join("pkgs");
+    let cache = scratch("dl-unknown").join("cache");
+    let o = dl(&pkgs, &cache, &["d", "no-such-pkg"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = out_str(&o.stderr);
+    assert!(err.contains("not found"), "stderr: {err}");
+    assert!(err.contains("gozpak fetch"), "stderr: {err}");
 }
 
 // ---------------------------------------------------------------------------
