@@ -138,6 +138,21 @@ impl Owners {
         }
     }
 
+    /// `pkg`'s installed version is about to be replaced by one that
+    /// ships `new_files`: drop its ownership of every path the new
+    /// version no longer ships, so another package of the same
+    /// transaction can take such a file over without it becoming a
+    /// choice (and then being deleted as stale).
+    pub fn release_dropped<'a>(&mut self, pkg: &str, new_files: impl IntoIterator<Item = &'a str>) {
+        let keep: BTreeSet<&str> = new_files.into_iter().filter_map(norm).collect();
+        self.map.retain(|path, owners| {
+            if !keep.contains(path.as_str()) {
+                owners.remove(pkg);
+            }
+            !owners.is_empty()
+        });
+    }
+
     /// The first owner of `rel` other than `except`.
     pub fn other_owner(&self, rel: &str, except: &str) -> Option<&str> {
         self.map
@@ -476,6 +491,24 @@ mod tests {
         let mut files = vec!["var/db/gozpak/installed/a/manifest".to_string()];
         let e = convert_conflicts(&root, "b", &rootfs, &mut files, &mut o, true).unwrap_err();
         assert!(e.to_string().contains("installed database"), "{e}");
+    }
+
+    #[test]
+    fn dropped_file_of_upgraded_owner_is_no_conflict() {
+        // `a` is being upgraded in the same transaction and drops x:
+        // `b` taking x over must not turn it into a choice.
+        let t = temp("forget");
+        let rootfs = t.join("rootfs");
+        put(&rootfs.join("usr/share/x"), "b");
+        let mut o = Owners::default();
+        o.add("a", ["usr/share/x", "usr/bin/a"]);
+        o.release_dropped("a", ["usr/bin/a"]);
+        let mut files = vec!["usr/share/x".to_string()];
+        let found = convert_conflicts(&t, "b", &rootfs, &mut files, &mut o, true).unwrap();
+        assert!(found.is_empty());
+        assert_eq!(files, vec!["usr/share/x"]);
+        assert_eq!(o.other_owner("usr/share/x", "a"), Some("b"));
+        assert_eq!(o.other_owner("usr/bin/a", "b"), Some("a"));
     }
 
     #[cfg(unix)]

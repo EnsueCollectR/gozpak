@@ -311,3 +311,135 @@ fn update_refuses_to_upgrade_when_no_repo_syncs() {
     assert!(err.contains("Updating repositories"), "{err}");
     assert!(err.contains("no repository could be synced"), "{err}");
 }
+
+// ---------------------------------------------------------------------------
+// cross-feature: upgrade / remove / alternatives
+// ---------------------------------------------------------------------------
+
+fn read(w: &World, rel: &str) -> Option<String> {
+    std::fs::read_to_string(w.root.join(rel)).ok()
+}
+
+fn db_file(w: &World, pkg: &str, file: &str) -> String {
+    read(w, &format!("var/db/gozpak/installed/{pkg}/{file}")).unwrap_or_default()
+}
+
+const TOOL_A: &str = "var/db/gozpak/choices/a>usr>bin>tool";
+const TOOL_B: &str = "var/db/gozpak/choices/b>usr>bin>tool";
+
+/// `a` and `b` both ship usr/bin/tool; `a` came first, so `b`'s copy
+/// is an alternative.
+fn alternatives_world(name: &str) -> World {
+    let w = World::new(name);
+    w.pack("a", "1.0", "1", &[], &[("usr/bin/tool", "a1\n")]);
+    w.pack("b", "1.0", "1", &[], &[("usr/bin/tool", "b1\n"), ("usr/bin/b", "b\n")]);
+    w.publish();
+    ok(&w.run(&["-y", "i", "a"]));
+    ok(&w.run(&["-y", "i", "b"]));
+    assert_eq!(read(&w, "usr/bin/tool").as_deref(), Some("a1\n"));
+    assert_eq!(read(&w, TOOL_B).as_deref(), Some("b1\n"));
+    w
+}
+
+#[test]
+fn upgrade_keeps_alternatives_and_own_files_live() {
+    let w = alternatives_world("alt-upg");
+
+    // The live owner upgrades: its own old version is not a conflict
+    // owner, so the new copy goes live (no a> choice), b's choice stays.
+    w.unpublish("a");
+    w.pack("a", "2.0", "1", &[], &[("usr/bin/tool", "a2\n")]);
+    w.publish();
+    ok(&w.run(&["-y", "U", "a"]));
+    assert_eq!(read(&w, "usr/bin/tool").as_deref(), Some("a2\n"));
+    assert!(read(&w, TOOL_A).is_none());
+    assert_eq!(read(&w, TOOL_B).as_deref(), Some("b1\n"));
+
+    // The alternative's package upgrades: its choice is refreshed, the
+    // live file is untouched, nothing is reported stale.
+    w.unpublish("b");
+    w.pack("b", "2.0", "1", &[], &[("usr/bin/tool", "b2\n"), ("usr/bin/b", "b\n")]);
+    w.publish();
+    ok(&w.run(&["-y", "U", "b"]));
+    assert_eq!(read(&w, "usr/bin/tool").as_deref(), Some("a2\n"));
+    assert_eq!(read(&w, TOOL_B).as_deref(), Some("b2\n"));
+
+    // b drops the file: its stale choice goes, a's live file stays.
+    w.unpublish("b");
+    w.pack("b", "3.0", "1", &[], &[("usr/bin/b", "b\n")]);
+    w.publish();
+    ok(&w.run(&["-y", "U", "b"]));
+    assert_eq!(read(&w, "usr/bin/tool").as_deref(), Some("a2\n"));
+    assert!(read(&w, TOOL_B).is_none());
+}
+
+#[test]
+fn upgrade_moving_a_file_between_packages_keeps_it_live() {
+    // usr/share/x moves from `old` to `new` in one upgrade transaction.
+    let w = World::new("move");
+    w.pack("old", "1.0", "1", &[], &[("usr/share/x", "x1\n"), ("usr/bin/old", "o\n")]);
+    w.pack("new", "1.0", "1", &[], &[("usr/bin/new", "n\n")]);
+    w.publish();
+    ok(&w.run(&["-y", "i", "old", "new"]));
+
+    w.unpublish("old");
+    w.unpublish("new");
+    w.pack("old", "2.0", "1", &[], &[("usr/bin/old", "o\n")]);
+    w.pack("new", "2.0", "1", &[], &[("usr/share/x", "x2\n"), ("usr/bin/new", "n\n")]);
+    w.publish();
+    ok(&w.run(&["-y", "U"]));
+
+    assert_eq!(read(&w, "usr/share/x").as_deref(), Some("x2\n"));
+    assert!(read(&w, "var/db/gozpak/choices/new>usr>share>x").is_none());
+    assert!(db_file(&w, "new", "manifest").lines().any(|l| l == "usr/share/x"));
+}
+
+#[test]
+fn upgrade_refreshes_remove_metadata() {
+    let w = installed_world("meta");
+    assert_eq!(db_file(&w, "app", "depends"), "lib\n");
+    // The user edits the config before the upgrade.
+    std::fs::write(w.root.join("etc/app.conf"), "mine\n").unwrap();
+
+    w.unpublish("app");
+    w.pack("newdep", "0.1", "1", &[], &[("usr/lib/libnew.so", "new\n")]);
+    w.pack("app", "2.0", "1", &["lib", "newdep"], &[
+        ("usr/bin/app", "app v2\n"),
+        ("etc/app.conf", "conf v2\n"),
+    ]);
+    w.publish();
+    ok(&w.run(&["-y", "U"]));
+
+    assert_eq!(db_file(&w, "app", "depends"), "lib\nnewdep\n");
+    let sums = db_file(&w, "app", "etcsums");
+    assert!(sums.ends_with("  etc/app.conf\n"), "{sums}");
+    let live = gozpak_core::sha256::hash_file(&w.root.join("etc/app.conf")).unwrap();
+    assert!(sums.starts_with(&live), "etcsums {sums} vs live {live}");
+
+    // newdep is now a dependency of app: not removable alone.
+    let o = w.run(&["-y", "r", "newdep"]);
+    assert_ne!(o.status.code(), Some(0), "{}", s(&o.stderr));
+    // app goes; its unmodified (per the refreshed etcsums) config too.
+    ok(&w.run(&["-y", "r", "app"]));
+    assert!(!w.root.join("usr/bin/app").exists());
+    assert!(!w.root.join("etc/app.conf").exists());
+}
+
+#[test]
+fn remove_drops_own_choices_and_leaves_the_live_owner() {
+    let w = alternatives_world("alt-rm");
+    ok(&w.run(&["-y", "r", "b"]));
+    assert!(read(&w, TOOL_B).is_none());
+    assert!(!w.root.join("usr/bin/b").exists());
+    assert_eq!(read(&w, "usr/bin/tool").as_deref(), Some("a1\n"));
+
+    // After a swap the roles flip: removing the live owner leaves the
+    // other package's choice alone.
+    let w = alternatives_world("alt-rm-swap");
+    ok(&w.run(&["a", "b", "/usr/bin/tool"]));
+    assert_eq!(read(&w, "usr/bin/tool").as_deref(), Some("b1\n"));
+    assert_eq!(read(&w, TOOL_A).as_deref(), Some("a1\n"));
+    ok(&w.run(&["-y", "r", "b"]));
+    assert!(!w.root.join("usr/bin/tool").exists());
+    assert_eq!(read(&w, TOOL_A).as_deref(), Some("a1\n"));
+}

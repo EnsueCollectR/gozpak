@@ -77,6 +77,13 @@ fn swap_one(ctx: &Ctx, pkg: &str, path: &str) {
 pub fn convert_staged(ctx: &Ctx, staged: &mut [Staged]) {
     let allow = std::env::var("GOZPAK_CHOICE").map_or(true, |v| v != "0");
     let mut owners = Owners::from_db(&ctx.db);
+    // Packages of this transaction replace their installed versions: a
+    // file the new version no longer ships is not owned any more, so a
+    // file moving from one upgraded package to another stays live.
+    for s in staged.iter() {
+        let files = s.manifest.manifest.files.iter().map(String::as_str);
+        owners.release_dropped(&s.manifest.package.name, files);
+    }
     for s in staged.iter_mut() {
         let name = s.manifest.package.name.clone();
         let rootfs = s.dir.join("rootfs");
