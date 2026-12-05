@@ -370,7 +370,7 @@ fn resolve_wanted(
 /// and registers bottom-up. A dependency that no index entry provides
 /// dies with a clear message; an unparseable constraint dies the same
 /// way instead of surfacing at the final gate.
-fn resolve_closure(
+pub(crate) fn resolve_closure(
     seed: Vec<gozpak_repo::BinaryEntry>,
     entries: &[gozpak_repo::BinaryEntry],
     installed: &gozpak_install::InstalledList,

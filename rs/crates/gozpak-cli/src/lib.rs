@@ -26,6 +26,7 @@ pub mod download;
 pub mod ext;
 pub mod log;
 pub mod remove;
+pub mod upgrade;
 
 use std::env;
 use std::path::PathBuf;
@@ -109,6 +110,8 @@ fn dispatch(ctx: &Ctx, parsed: &args::Parsed) -> i32 {
         Some(args::Action::Remove) => remove::remove(ctx, &parsed.names),
         Some(args::Action::Alternatives) => alternatives::run(ctx, &parsed.names),
         Some(args::Action::Download) => download::download(ctx, &parsed.names),
+        Some(args::Action::Update) => upgrade::update(ctx, &parsed.names),
+        Some(args::Action::Upgrade) => upgrade::upgrade(ctx, &parsed.names),
         Some(args::Action::Stub { name }) => cmd::stub(name, &parsed.names),
         None => {
             if parsed.action_raw.is_empty() {

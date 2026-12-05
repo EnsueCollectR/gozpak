@@ -247,23 +247,6 @@ fn checksum_remote_only_source_without_cache_is_noop() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn stub_commands_report_not_implemented() {
-    // `b`/`build` left this list in M2a (it is implemented now); the M2b
-    // repo/install commands left it next (covered by
-    // `m2b_commands_without_repo_die_cleanly`). Only these remain stubs.
-    // `d`/`download` is implemented (see the `download_*` tests).
-    for action in ["u", "U"] {
-        let o = gozpak(&[], &[action, "somepkg"]);
-        assert_eq!(o.status.code(), Some(1), "action {action}");
-        let err = out_str(&o.stderr);
-        assert!(
-            err.contains("not implemented in M1"),
-            "action {action}: stderr: {err}"
-        );
-    }
-}
-
-#[test]
 fn m2b_commands_without_repo_die_cleanly() {
     // The M2b binary-repo commands must die with a clean, specific error
     // when no repository is configured / synced (hermetic env, no

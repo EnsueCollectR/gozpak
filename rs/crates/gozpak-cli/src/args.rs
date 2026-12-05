@@ -49,6 +49,10 @@ pub enum Action {
     /// `download` — fetch + verify a recipe's sources into the source
     /// cache without building (shell `gozpak d`).
     Download,
+    /// `update` — `sync` every configured repo, then `upgrade`.
+    Update,
+    /// `upgrade` — install newer versions from the cached indices.
+    Upgrade,
     /// A command the shell version has but M2 only stubs out.
     ///
     /// update, upgrade.
@@ -163,8 +167,8 @@ fn resolve_action(raw: &str) -> Option<Action> {
         "keygen" => Action::KeyGen,
         "remove" => Action::Remove,
         "download" => Action::Download,
-        "update" => Action::Stub { name: "update" },
-        "upgrade" => Action::Stub { name: "upgrade" },
+        "update" => Action::Update,
+        "upgrade" => Action::Upgrade,
         "alternatives" => Action::Alternatives,
         _ => return None,
     })
@@ -176,10 +180,6 @@ mod tests {
 
     fn v(s: &str) -> String {
         s.to_string()
-    }
-
-    fn is_stub(action: &Option<Action>) -> bool {
-        matches!(action, Some(Action::Stub { .. }))
     }
 
     #[test]
@@ -211,11 +211,9 @@ mod tests {
     }
 
     #[test]
-    fn stub_commands_resolve_to_stub() {
-        assert!(!is_stub(&parse(&[v("r")]).action));
+    fn remove_resolves_to_action() {
         assert_eq!(parse(&[v("r")]).action, Some(Action::Remove));
         assert_eq!(parse(&[v("remove")]).action, Some(Action::Remove));
-        assert!(is_stub(&parse(&[v("U")]).action));
     }
 
     #[test]
@@ -234,6 +232,14 @@ mod tests {
         assert_eq!(p.names, vec![v("busybox"), v("/usr/bin/ls")]);
         // `-` (stdin bulk form) is a plain argument, not a flag.
         assert_eq!(parse(&[v("a"), v("-")]).names, vec![v("-")]);
+    }
+
+    #[test]
+    fn update_and_upgrade_resolve_to_actions() {
+        assert_eq!(parse(&[v("u")]).action, Some(Action::Update));
+        assert_eq!(parse(&[v("update")]).action, Some(Action::Update));
+        assert_eq!(parse(&[v("U")]).action, Some(Action::Upgrade));
+        assert_eq!(parse(&[v("upgrade")]).action, Some(Action::Upgrade));
     }
 
     #[test]
